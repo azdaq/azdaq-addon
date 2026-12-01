@@ -1,0 +1,3 @@
+# release zips are built from AZDAQ/ and attached to GitHub releases
+/dist/
+.DS_Store

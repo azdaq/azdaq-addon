@@ -15,11 +15,11 @@ local A = {}
 ns.AZDAQ = A
 _G.AZDAQ = A -- handy for /dump AZDAQ.state
 
-A.VERSION = "0.4.1"
+A.VERSION = "0.4.2"
 A.FORMAT = 1 -- layout of AZDAQ_DB; azdaq-import checks it
 
 A.DEFAULTS = {
-    keep = 12,    -- scans kept per account (oldest dropped first)
+    keep = 24,    -- scans kept per account (oldest dropped first)
     maxDepth = 8, -- price levels kept per item (cheapest first)
 }
 A.QUIET_SEC = 1.5    -- wait this long after the last buffer update before reading
@@ -69,6 +69,18 @@ end
 -- saved data
 ------------------------------------------------------------------------
 
+-- OlderThan reports whether a saved addon version ("0.4.1") is before major.minor.patch.
+-- Anything that is not a version string is not older.
+function A.OlderThan(version, major, minor, patch)
+    if type(version) ~= "string" then return false end
+    local a, b, c = version:match("^(%d+)%.(%d+)%.(%d+)")
+    if not a then return false end
+    a, b, c = tonumber(a), tonumber(b), tonumber(c)
+    if a ~= major then return a < major end
+    if b ~= minor then return b < minor end
+    return c < patch
+end
+
 -- InitDB makes AZDAQ_DB well-formed. A newer or unknown layout is replaced, not guessed at.
 function A.InitDB()
     local db = AZDAQ_DB
@@ -78,6 +90,14 @@ function A.InitDB()
     if type(db.snapshots) ~= "table" then db.snapshots = {} end
     if type(db.settings) ~= "table" then db.settings = {} end
     if type(db.tooltips) ~= "table" then db.tooltips = {} end -- [itemID] = { v, t, lines }, shared by all scans
+    -- Up to 0.4.1 the default was 12 scans, and that default was written into the saved
+    -- settings. Raise it for players who never chose a number themselves: a long session
+    -- without /reload then keeps more of its scans. (A deliberately chosen 12 cannot be told
+    -- apart from the old default; /azdaq keep 12 sets it again.)
+    -- Saved data without a version is from before versions were recorded: also old.
+    if db.settings.keep == 12 and (db.addonVersion == nil or A.OlderThan(db.addonVersion, 0, 4, 2)) then
+        db.settings.keep = A.DEFAULTS.keep
+    end
     for k, v in pairs(A.DEFAULTS) do
         if type(db.settings[k]) ~= type(v) then db.settings[k] = v end
     end
@@ -629,7 +649,7 @@ A.frame = frame
 local HELP = {
     "/azdaq — 查看状态",
     "/azdaq scan — 发起一次全量扫描（也可以点拍卖行窗口下方的“艾斯达克同步”按钮）",
-    "/azdaq keep <数量> — 最多保存几份扫描（5–48，默认 12）",
+    "/azdaq keep <数量> — 最多保存几份扫描（5–48，默认 24）",
     "/azdaq clear — 删除已保存的扫描",
     "/azdaq button reset — 把“艾斯达克同步”按钮放回默认位置（按住 Shift 可拖动按钮）",
     "安装 Auctionator 或 DungeonsForever 时，用它们扫描也会被自动记录。",

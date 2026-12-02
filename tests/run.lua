@@ -206,7 +206,7 @@ do
     local A, f = load()
     check(f.events.REPLICATE_ITEM_LIST_UPDATE and f.events.AUCTION_HOUSE_SHOW, "events registered")
     fire(f, "ADDON_LOADED", "AZDAQ")
-    check(AZDAQ_DB.format == 1 and AZDAQ_DB.settings.keep == 12, "db initialised")
+    check(AZDAQ_DB.format == 1 and AZDAQ_DB.settings.keep == 24, "db initialised")
     A.SLICE_ROWS = 4 -- force several slices
     fire(f, "AUCTION_HOUSE_SHOW")
     check(A.state.ahFaction == "N", "goblin auctioneer → neutral, got " .. tostring(A.state.ahFaction))
@@ -436,8 +436,25 @@ do
     resetEnv({ db = { format = 1, snapshots = {}, settings = { keep = "x" } } })
     _, f = load()
     fire(f, "ADDON_LOADED", "AZDAQ")
-    check(AZDAQ_DB.settings.keep == 12, "bad setting repaired")
+    check(AZDAQ_DB.settings.keep == 24, "bad setting repaired")
     fire(f, "ADDON_LOADED", "SomeOtherAddon")
+end
+
+-- Updating from 0.4.1: the old default of 12 scans becomes 24; a number the player chose stays.
+do
+    local function upgraded(version, keep)
+        resetEnv({ db = { format = 1, snapshots = {}, settings = { keep = keep, maxDepth = 8 }, addonVersion = version } })
+        local _, f = load()
+        fire(f, "ADDON_LOADED", "AZDAQ")
+        return AZDAQ_DB.settings.keep
+    end
+    check(upgraded("0.4.1", 12) == 24, "old default raised on update")
+    check(upgraded("0.3.0", 12) == 24, "old default raised from an older version too")
+    check(upgraded("0.4.1", 8) == 8, "a chosen number is kept on update")
+    check(upgraded("0.4.1", 48) == 48, "a larger chosen number is kept on update")
+    check(upgraded("0.4.2", 12) == 12, "12 chosen after the update is kept")
+    check(upgraded(nil, 12) == 24, "old default raised in data from before versions were saved")
+    check(AZDAQ_DB.addonVersion == "0.4.2", "version recorded")
 end
 
 -- No game rules API: falls back to a per-realm market.

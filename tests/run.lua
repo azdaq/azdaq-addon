@@ -470,7 +470,7 @@ do
     check(upgraded("0.4.1", 48) == 48, "a larger chosen number is kept on update")
     check(upgraded("0.4.2", 12) == 12, "12 chosen after the update is kept")
     check(upgraded(nil, 12) == 24, "old default raised in data from before versions were saved")
-    check(AZDAQ_DB.addonVersion == "0.5.2", "version recorded")
+    check(AZDAQ_DB.addonVersion == "0.5.3", "version recorded")
 end
 
 -- No game rules API: falls back to a per-realm market.
@@ -783,6 +783,7 @@ do
     check(#w.boxes == 3 and w.boxes[1].azTop == -118 and w.boxes[2].azTop == -118 - 178 - 14
         and w.boxes[3].azTop == w.boxes[2].azTop - 104 - 14, "three boxed sections, one below the other with a gap")
     check(w.checks.vendorHint == nil and w.pct == nil, "the merchant hint is gone")
+    check(w.needSync.text:find("艾斯达克同步", 1, true) and w.boxes[3].h == nil, "note: which lines need the sync program")
     check(#w.links == 2 and w.links[1].text == "https://github.com/azdaq" and w.links[2].text == "https://www.azdaq.cn", "source and site addresses shown")
     w.links[1].text = "typed over"
     w.links[1].scripts.OnTextChanged(w.links[1], true)

@@ -183,13 +183,19 @@ function A.BuildOptions(panel)
     note(link, -HEAD_H - 36, "默认关闭。勾选后，用“艾斯达克同步”按钮扫完本阵营拍卖行时，把最低价写进 Auctionator 的价格库（中立拍卖行不写）。")
 
     -- 鼠标提示
-    local tips = open(128, "鼠标提示", "鼠标指向物品时，在提示框里多显示的内容")
+    local tips = open(152, "鼠标提示", "鼠标指向物品时，在提示框里多显示的内容")
     check(tips, -HEAD_H - 10, "tipMin", "显示拍卖最低价", 0)
     check(tips, -HEAD_H - 10, "tipLowAvg", "显示低价区均价", 1)
     check(tips, -HEAD_H - 10, "tipVendor", "显示卖店单价", 2)
-    check(tips, -HEAD_H - 38, "tipChange", "显示 24 小时涨幅", 0)
+    check(tips, -HEAD_H - 38, "tipChange", "显示 24 小时涨幅 |cffe2b558*|r", 0)
     check(tips, -HEAD_H - 38, "tipQty", "显示在售量", 1)
-    check(tips, -HEAD_H - 38, "tipTrend", "显示 7 天走势图", 2)
+    check(tips, -HEAD_H - 38, "tipTrend", "显示 7 天走势图 |cffe2b558*|r", 2)
+    -- These two need the website's history, which only the sync program can bring in.
+    w.needSync = text(tips, "GameFontHighlightSmall",
+        "|cffe2b558*|r 带星号的两项需要配套的“艾斯达克同步”程序：它把网站最近 7 天的价格写进插件。其余几项只用你自己的扫描。", 0.62, 0.62, 0.62)
+    w.needSync:SetPoint("TOPLEFT", tips, "TOPLEFT", 18, -HEAD_H - 70)
+    w.needSync:SetPoint("RIGHT", tips, "RIGHT", -14, 0)
+    if w.needSync.SetWordWrap then w.needSync:SetWordWrap(true) end
     fill(tips, "ARTWORK", 0, 0, 0, 0.35, function(t) -- strip behind the data status
         t:SetPoint("BOTTOMLEFT", 1, 1)
         t:SetPoint("BOTTOMRIGHT", -1, 1)

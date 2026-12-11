@@ -109,6 +109,7 @@ local function resetEnv(opts)
         function f:Hide() self.shown = false end
         function f:SetAlpha(a) self.alpha = a end
         function f:CreateFontString() return _G.CreateFrame("FontString", nil, self) end
+        function f:CreateTexture() return _G.CreateFrame("Texture", nil, self) end
         frames[#frames + 1] = f
         return f
     end
@@ -469,7 +470,7 @@ do
     check(upgraded("0.4.1", 48) == 48, "a larger chosen number is kept on update")
     check(upgraded("0.4.2", 12) == 12, "12 chosen after the update is kept")
     check(upgraded(nil, 12) == 24, "old default raised in data from before versions were saved")
-    check(AZDAQ_DB.addonVersion == "0.5.0", "version recorded")
+    check(AZDAQ_DB.addonVersion == "0.5.1", "version recorded")
 end
 
 -- No game rules API: falls back to a per-realm market.
@@ -562,7 +563,7 @@ do
 end
 
 ------------------------------------------------------------------------
--- 0.5.0: prices on mouse-over, merchant hint, Auctionator fill, auto scan, settings page
+-- 0.5.x: prices on mouse-over, Auctionator fill, auto scan, settings page
 ------------------------------------------------------------------------
 
 local function siteData(t)
@@ -658,57 +659,6 @@ do
     check(ok and not A.DataStatus() and A.Quote(14047).min == 3000, "no Data.lua: own scans still work")
     AZDAQ_DATA = { v = 2, markets = {} }
     check(A.Quote(7078) == nil, "unknown data version ignored")
-end
-
--- merchant: bag items that sell better to the merchant
-do
-    resetEnv({ data = siteData(clock - 600) })
-    local A, f = load()
-    fire(f, "ADDON_LOADED", "AZDAQ")
-    local bags = { [0] = {
-        { itemID = 14047, stackCount = 20 },                 -- merchant 400 vs auction 2500: keep
-        { itemID = 7078, stackCount = 2 },                   -- merchant 96 vs auction 100: sell (96%)
-        { itemID = 7078, stackCount = 3 },
-        { itemID = 13468, stackCount = 1 },                  -- no current auction price
-        { itemID = 555, stackCount = 1, isBound = true },    -- soulbound
-        { itemID = 556, stackCount = 1, hasNoValue = true }, -- cannot be sold
-    } }
-    _G.C_Container = {
-        GetContainerNumSlots = function(bag) return bags[bag] and #bags[bag] or 0 end,
-        GetContainerItemInfo = function(bag, slot) return bags[bag] and bags[bag][slot] end,
-    }
-    local sell = { [14047] = 400, [7078] = 96, [13468] = 5000, [555] = 10, [556] = 0 }
-    _G.GetItemInfo = function(id) return "物品" .. id, nil, 1, 1, 1, "", "", 20, "", 1, sell[id] end
-    local picks = A.VendorPicks()
-    check(#picks == 1 and picks[1].id == 7078 and picks[1].count == 5 and picks[1].vendor == 96 and picks[1].ah == 100,
-        "one pick: essence, stacks added up")
-    A.SetVendorPct(97)
-    check(#A.VendorPicks() == 0, "97%: 96 is not enough")
-    check(A.SetVendorPct(10) == 50 and A.SetVendorPct(999) == 150 and A.SetVendorPct("x") == 95, "percentage clamped to 50–150")
-    A.SetVendorPct(16)
-    A.Settings().vendorPct = 16 -- below the range only by hand; 400 >= 2500 * 16%
-    check(#A.VendorPicks() == 2 and A.VendorPicks()[1].id == 14047, "sorted by total gold")
-    A.SetVendorPct(95)
-
-    _G.MerchantFrame = { name = "MerchantFrame" }
-    fire(f, "MERCHANT_SHOW")
-    local b = A.vendorButton
-    check(b and b.text == "推荐卖店 (1)" and b.shown and _G.lastTicker and not _G.lastTicker.cancelled, "merchant button counts and blinks")
-    _G.lastTicker.fn()
-    check(b.alpha == 0.45, "blink dims the button")
-    b.scripts.OnEnter(b)
-    check(table.concat(_G.tooltipLines, "\n"):find("不会自动出售", 1, true), "tooltip says nothing is sold automatically")
-    bags[0] = { { itemID = 14047, stackCount = 20 } }
-    local blink = _G.lastTicker
-    fire(f, "BAG_UPDATE_DELAYED")
-    check(b.text == "推荐卖店" and blink.cancelled and b.alpha == 1, "sold: button stops blinking")
-    A.Settings().vendorHint = false
-    fire(f, "BAG_UPDATE_DELAYED")
-    check(b.shown == false, "hint switched off: button hidden")
-    fire(f, "MERCHANT_CLOSED")
-    b.shown = nil
-    fire(f, "BAG_UPDATE_DELAYED")
-    check(b.shown == nil, "merchant closed: bag changes are ignored")
 end
 
 -- Auctionator fill: only when switched on, only our own scan of the player's faction
@@ -822,7 +772,7 @@ do
     check(A.optionWidgets == nil, "widgets are not built before the page is shown")
     A.optionsPanel.scripts.OnShow(A.optionsPanel)
     local w = A.optionWidgets
-    check(w and w.checks.autoScan and w.checks.tipTrend and w.checks.vendorHint and #w.speeds == 3, "widgets built: " .. table.concat(chat, " | "))
+    check(w and w.checks.autoScan and w.checks.tipTrend and w.checks.tipVendor and #w.speeds == 3, "widgets built: " .. table.concat(chat, " | "))
     check(w.checks.autoScan.checked == false and w.checks.tipMin.checked == true and w.checks.tipLowAvg.checked == false, "checks show the settings")
     w.checks.autoScan.checked = true
     w.checks.autoScan.scripts.OnClick(w.checks.autoScan)
@@ -830,13 +780,9 @@ do
     check(w.speeds[1].text == "[当前] 标准扫描（默认）" and w.speeds[3].text == "极速扫描", "current speed marked")
     w.speeds[3].scripts.OnClick(w.speeds[3])
     check(AZDAQ_DB.settings.speed == 3 and w.speeds[3].text == "[当前] 极速扫描" and w.speeds[1].text == "标准扫描（默认）", "speed button switches")
-    w.minus.scripts.OnClick(w.minus)
-    check(AZDAQ_DB.settings.vendorPct == 94 and w.pct.text:find("94%", 1, true), "minus lowers the percentage")
-    _G.shiftDown = true
-    w.plus.scripts.OnClick(w.plus)
-    check(AZDAQ_DB.settings.vendorPct == 104, "shift + plus adds 10")
-    w.reset.scripts.OnClick(w.reset)
-    check(AZDAQ_DB.settings.vendorPct == 95, "reset to 95")
+    check(#w.boxes == 3 and w.boxes[1].azTop == -62 and w.boxes[2].azTop == -62 - 178 - 14
+        and w.boxes[3].azTop == w.boxes[2].azTop - 104 - 14, "three boxed sections, one below the other with a gap")
+    check(w.checks.vendorHint == nil and w.pct == nil, "the merchant hint is gone")
     check(w.data.text:find("已加载历史数据", 1, true) and w.auctionator.text:find("未检测到", 1, true), "data and Auctionator status shown")
     A.Command("config")
     check(_G.openedCategory == 42, "/azdaq config opens the page")
@@ -851,11 +797,11 @@ do
     check(added and added.name == "艾斯达克 AZDAQ", "old client: InterfaceOptions_AddCategory used")
     _G.InterfaceOptions_AddCategory = nil
     -- settings from 0.4.2 gain the new defaults and keep the old values
-    resetEnv({ db = { format = 1, snapshots = {}, settings = { keep = 30, maxDepth = 8 }, addonVersion = "0.4.2" } })
+    resetEnv({ db = { format = 1, snapshots = {}, settings = { keep = 30, maxDepth = 8, vendorPct = 80 }, addonVersion = "0.5.0" } })
     A, f = load()
     fire(f, "ADDON_LOADED", "AZDAQ")
-    check(AZDAQ_DB.settings.keep == 30 and AZDAQ_DB.settings.vendorPct == 95 and AZDAQ_DB.settings.tipMin == true
-        and AZDAQ_DB.settings.autoScan == false, "upgrade from 0.4.2 keeps settings and adds defaults")
+    check(AZDAQ_DB.settings.keep == 30 and AZDAQ_DB.settings.speed == 1 and AZDAQ_DB.settings.tipMin == true
+        and AZDAQ_DB.settings.autoScan == false, "upgrade keeps settings and adds defaults; a leftover 0.5.0 setting does no harm")
 end
 
 if arg[1] then

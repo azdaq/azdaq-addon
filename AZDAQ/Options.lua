@@ -1,6 +1,6 @@
 -- AZDAQ: the settings page under 设置选项 → 插件 → 艾斯达克 (also "/azdaq config").
--- Only widgets every client version has are used (check buttons, panel buttons, text):
--- sliders and dropdowns changed between versions, so the percentage has − / + buttons.
+-- Only widgets every client version has are used (check buttons, panel buttons, text and
+-- flat-colour textures): sliders, dropdowns and backdrops changed between versions.
 -- The page is built the first time it is shown; if that fails the rest of the addon
 -- keeps working and every setting is still reachable through AZDAQ_DB.settings.
 --
@@ -10,7 +10,6 @@ local _, ns = ...
 local A = ns.AZDAQ
 
 A.OPTIONS_TITLE = "艾斯达克 AZDAQ"
-A.PCT_MIN, A.PCT_MAX, A.PCT_STEP = 50, 150, 1
 
 local SPEED_NAMES = { "标准扫描（默认）", "高速扫描", "极速扫描" }
 
@@ -22,146 +21,153 @@ local function text(parent, font, str, r, g, b)
     return fs
 end
 
+-- fill paints a flat colour; where is a function that anchors the texture.
+local function fill(frame, layer, r, g, b, a, where)
+    if not frame.CreateTexture then return nil end
+    local t = frame:CreateTexture(nil, layer)
+    if not t then return nil end
+    if t.SetColorTexture then t:SetColorTexture(r, g, b, a) else t:SetTexture(r, g, b, a) end
+    where(t)
+    return t
+end
+
+-- section draws one boxed group: a dark panel with a thin border, a title bar with a gold
+-- mark on its left and an optional note on its right. Returns the box and that note.
+local HEAD_H = 26
+local function section(panel, y, height, title, right)
+    local box = CreateFrame("Frame", nil, panel)
+    box:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, y)
+    box:SetPoint("RIGHT", panel, "RIGHT", -14, 0)
+    box:SetHeight(height)
+    fill(box, "BACKGROUND", 0.03, 0.04, 0.07, 0.62, function(t) t:SetAllPoints(box) end)
+    fill(box, "BORDER", 0.13, 0.17, 0.27, 0.85, function(t) -- title bar
+        t:SetPoint("TOPLEFT", 1, -1)
+        t:SetPoint("TOPRIGHT", -1, -1)
+        t:SetHeight(HEAD_H)
+    end)
+    fill(box, "ARTWORK", 0.89, 0.71, 0.35, 1, function(t) -- gold mark
+        t:SetPoint("TOPLEFT", 9, -7)
+        t:SetSize(3, HEAD_H - 12)
+    end)
+    local function edge(a, b, w, h) -- 1-pixel border
+        fill(box, "BORDER", 0.32, 0.36, 0.47, 0.75, function(t)
+            t:SetPoint(a, box, a, 0, 0)
+            t:SetPoint(b, box, b, 0, 0)
+            if w then t:SetWidth(w) else t:SetHeight(h) end
+        end)
+    end
+    edge("TOPLEFT", "TOPRIGHT", nil, 1)
+    edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
+    edge("TOPLEFT", "BOTTOMLEFT", 1, nil)
+    edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
+    local h = text(box, "GameFontNormal", title)
+    h:SetPoint("TOPLEFT", 20, -7)
+    local r
+    if right then
+        r = text(box, "GameFontDisableSmall", right)
+        r:SetPoint("TOPRIGHT", -12, -9)
+    end
+    return box, r
+end
+
 -- BuildOptions creates the widgets inside panel. A.optionWidgets lets tests (and
 -- A.RefreshOptions) reach them.
 function A.BuildOptions(panel)
     local s = A.Settings()
-    local w = { checks = {}, speeds = {} }
+    local w = { checks = {}, speeds = {}, boxes = {} }
     A.optionWidgets = w
-    local y = -16
+    local GAP = 14 -- space between sections
 
-    local title = text(panel, "GameFontNormalLarge", "|cffe2b558艾斯达克 AZDAQ|r  v" .. A.VERSION)
-    title:SetPoint("TOPLEFT", 16, y)
+    local title = text(panel, "GameFontNormalLarge", "|cffe2b558艾斯达克 AZDAQ|r  |cff888888v" .. A.VERSION .. "|r")
+    title:SetPoint("TOPLEFT", 16, -14)
     local hint = text(panel, "GameFontDisableSmall", "输入 /azdaq config 快速打开")
-    hint:SetPoint("TOPRIGHT", -16, y - 4)
-    y = y - 24
-    local sub = text(panel, "GameFontHighlightSmall", "拍卖行扫描、鼠标提示与卖店推荐。只记录价格，不记录卖家；不会自动买卖。", 0.8, 0.8, 0.8)
-    sub:SetPoint("TOPLEFT", 16, y)
-    y = y - 26
+    hint:SetPoint("TOPRIGHT", -16, -18)
+    local sub = text(panel, "GameFontHighlightSmall", "拍卖行扫描与鼠标提示。只记录价格，不记录卖家；不会自动买卖。", 0.75, 0.75, 0.75)
+    sub:SetPoint("TOPLEFT", 16, -38)
+    local y = -62
 
-    local function header(str, right)
-        local h = text(panel, "GameFontNormal", str)
-        h:SetPoint("TOPLEFT", 16, y)
-        local r
-        if right then
-            r = text(panel, "GameFontDisableSmall", right)
-            r:SetPoint("TOPRIGHT", -16, y - 2)
-        end
-        y = y - 22
-        return h, r
-    end
-
-    local function note(str)
-        local n = text(panel, "GameFontHighlightSmall", str, 0.7, 0.7, 0.7)
-        n:SetPoint("TOPLEFT", 46, y)
-        n:SetPoint("RIGHT", panel, "RIGHT", -16, 0)
-        if n.SetWordWrap then n:SetWordWrap(true) end
-        y = y - 30
-        return n
-    end
-
-    -- check adds a check button for settings[key] at column col (0, 1 or 2) of the row.
-    local function check(key, label, col, onChange)
-        local cb = CreateFrame("CheckButton", "AZDAQOption_" .. key, panel, "UICheckButtonTemplate")
+    -- check adds a check button for settings[key] inside box, at column col (0, 1 or 2).
+    local function check(box, by, key, label, col)
+        local cb = CreateFrame("CheckButton", "AZDAQOption_" .. key, box, "UICheckButtonTemplate")
         cb:SetSize(24, 24)
-        cb:SetPoint("TOPLEFT", 18 + (col or 0) * 200, y)
+        cb:SetPoint("TOPLEFT", box, "TOPLEFT", 14 + (col or 0) * 200, by)
         cb:SetChecked(s[key] and true or false)
         local l = text(cb, "GameFontHighlight", label)
         l:SetPoint("LEFT", cb, "RIGHT", 4, 0)
         cb:SetScript("OnClick", function(self)
             A.Settings()[key] = self:GetChecked() and true or false
-            if onChange then onChange() end
         end)
         w.checks[key] = cb
         return cb
     end
 
+    -- note is the grey explanation under a check button.
+    local function note(box, by, str)
+        local n = text(box, "GameFontHighlightSmall", str, 0.62, 0.62, 0.62)
+        n:SetPoint("TOPLEFT", box, "TOPLEFT", 44, by)
+        n:SetPoint("RIGHT", box, "RIGHT", -14, 0)
+        if n.SetWordWrap then n:SetWordWrap(true) end
+        if n.SetSpacing then n:SetSpacing(3) end
+        return n
+    end
+
+    local function open(height, name, right)
+        local box, r = section(panel, y, height, name, right)
+        box.azTop = y -- where the box starts, for tests
+        w.boxes[#w.boxes + 1] = box
+        y = y - height - GAP
+        return box, r
+    end
+
     -- 拍卖行扫描
-    header("拍卖行扫描")
-    check("autoScan", "打开拍卖行时自动扫描")
-    y = y - 24
-    note("默认关闭。勾选后，过了游戏的 15 分钟冷却再打开拍卖行，会自动扫描一次。不勾选时只在你点“艾斯达克同步”按钮时才扫描。")
-    local sl = text(panel, "GameFontHighlight", "读取速度")
-    sl:SetPoint("TOPLEFT", 22, y - 4)
-    local sr = text(panel, "GameFontDisableSmall", "越快读完越早，但读取时画面可能短暂掉帧")
-    sr:SetPoint("TOPRIGHT", -16, y - 6)
-    y = y - 24
+    local scan = open(178, "拍卖行扫描")
+    check(scan, -HEAD_H - 10, "autoScan", "打开拍卖行时自动扫描")
+    note(scan, -HEAD_H - 36, "默认关闭。勾选后，过了游戏的 15 分钟冷却再打开拍卖行，会自动扫描一次。不勾选时只在你点“艾斯达克同步”按钮时才扫描。")
+    fill(scan, "ARTWORK", 0.32, 0.36, 0.47, 0.45, function(t) -- divider above the speed row
+        t:SetPoint("TOPLEFT", 14, -HEAD_H - 76)
+        t:SetPoint("TOPRIGHT", -14, -HEAD_H - 76)
+        t:SetHeight(1)
+    end)
+    local sl = text(scan, "GameFontHighlight", "读取速度")
+    sl:SetPoint("TOPLEFT", 18, -HEAD_H - 88)
+    local sr = text(scan, "GameFontDisableSmall", "越快读完越早，但读取时画面可能短暂掉帧")
+    sr:SetPoint("TOPRIGHT", -14, -HEAD_H - 90)
     for i = 1, 3 do
-        local b = CreateFrame("Button", "AZDAQOption_speed" .. i, panel, "UIPanelButtonTemplate")
-        b:SetSize(180, 22)
-        b:SetPoint("TOPLEFT", 22 + (i - 1) * 190, y)
+        local b = CreateFrame("Button", "AZDAQOption_speed" .. i, scan, "UIPanelButtonTemplate")
+        b:SetSize(176, 24)
+        b:SetPoint("TOPLEFT", scan, "TOPLEFT", 16 + (i - 1) * 186, -HEAD_H - 112)
         b:SetScript("OnClick", function()
             A.Settings().speed = i
             A.RefreshOptions()
         end)
         w.speeds[i] = b
     end
-    y = y - 36
 
     -- 第三方插件联动
-    local _, auc = header("第三方插件联动", "")
+    local link, auc = open(104, "第三方插件联动", "")
     w.auctionator = auc
-    check("fillAuctionator", "扫描完成后把价格写入 Auctionator")
-    y = y - 24
-    note("默认关闭。勾选后，用“艾斯达克同步”按钮扫完本阵营拍卖行时，把最低价写进 Auctionator 的价格库（中立拍卖行不写）。")
+    check(link, -HEAD_H - 10, "fillAuctionator", "扫描完成后把价格写入 Auctionator")
+    note(link, -HEAD_H - 36, "默认关闭。勾选后，用“艾斯达克同步”按钮扫完本阵营拍卖行时，把最低价写进 Auctionator 的价格库（中立拍卖行不写）。")
 
     -- 鼠标提示
-    header("鼠标提示")
-    check("tipMin", "显示拍卖最低价", 0)
-    check("tipLowAvg", "显示低价区均价", 1)
-    check("tipVendor", "显示卖店单价", 2)
-    y = y - 26
-    check("tipChange", "显示 24 小时涨幅", 0)
-    check("tipQty", "显示在售量", 1)
-    check("tipTrend", "显示 7 天走势图", 2)
-    y = y - 30
-    w.data = text(panel, "GameFontHighlightSmall", "")
-    w.data:SetPoint("TOPLEFT", 22, y)
-    w.data:SetPoint("RIGHT", panel, "RIGHT", -16, 0)
-    y = y - 28
-
-    -- 卖店推荐
-    header("卖店推荐（商人对话）")
-    check("vendorHint", "在商人窗口显示“推荐卖店”按钮")
-    y = y - 28
-    w.pct = text(panel, "GameFontHighlight", "")
-    w.pct:SetPoint("TOPLEFT", 22, y - 4)
-    local function pctButton(label, x, delta)
-        local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-        b:SetSize(44, 22)
-        b:SetPoint("TOPLEFT", x, y)
-        b:SetText(label)
-        b:SetScript("OnClick", function()
-            A.SetVendorPct(A.Settings().vendorPct + delta * ((IsShiftKeyDown and IsShiftKeyDown()) and 10 or A.PCT_STEP))
-            A.RefreshOptions()
-        end)
-        return b
-    end
-    w.minus = pctButton("−", 300, -1)
-    w.plus = pctButton("+", 348, 1)
-    local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    reset:SetSize(80, 22)
-    reset:SetPoint("TOPLEFT", 400, y)
-    reset:SetText("恢复 95%")
-    reset:SetScript("OnClick", function()
-        A.SetVendorPct(A.DEFAULTS.vendorPct)
-        A.RefreshOptions()
+    local tips = open(128, "鼠标提示", "鼠标指向物品时，在提示框里多显示的内容")
+    check(tips, -HEAD_H - 10, "tipMin", "显示拍卖最低价", 0)
+    check(tips, -HEAD_H - 10, "tipLowAvg", "显示低价区均价", 1)
+    check(tips, -HEAD_H - 10, "tipVendor", "显示卖店单价", 2)
+    check(tips, -HEAD_H - 38, "tipChange", "显示 24 小时涨幅", 0)
+    check(tips, -HEAD_H - 38, "tipQty", "显示在售量", 1)
+    check(tips, -HEAD_H - 38, "tipTrend", "显示 7 天走势图", 2)
+    fill(tips, "ARTWORK", 0, 0, 0, 0.35, function(t) -- strip behind the data status
+        t:SetPoint("BOTTOMLEFT", 1, 1)
+        t:SetPoint("BOTTOMRIGHT", -1, 1)
+        t:SetHeight(26)
     end)
-    w.reset = reset
-    y = y - 26
-    note("卖店价不低于“拍卖行最低价 × 这个比例”的背包物品会让按钮闪烁。只提示，不会自动出售。按住 Shift 点 − / + 一次调 10%。")
+    w.data = text(tips, "GameFontHighlightSmall", "")
+    w.data:SetPoint("BOTTOMLEFT", 18, 8)
+    w.data:SetPoint("RIGHT", tips, "RIGHT", -14, 0)
 
     A.RefreshOptions()
     return w
-end
-
--- SetVendorPct keeps the percentage within 50–150.
-function A.SetVendorPct(n)
-    n = math.floor((tonumber(n) or A.DEFAULTS.vendorPct) + 0.5)
-    if n < A.PCT_MIN then n = A.PCT_MIN end
-    if n > A.PCT_MAX then n = A.PCT_MAX end
-    A.Settings().vendorPct = n
-    return n
 end
 
 -- RefreshOptions shows the current settings on the page.
@@ -173,9 +179,10 @@ function A.RefreshOptions()
     for i, b in ipairs(w.speeds) do
         b:SetText((s.speed == i and "[当前] " or "") .. SPEED_NAMES[i])
     end
-    w.pct:SetText(("卖店价高于“拍卖行价格 × %d%%”就闪烁"):format(s.vendorPct))
     if w.auctionator then
-        w.auctionator:SetText((Auctionator and Auctionator.Database) and "已检测到 Auctionator" or "未检测到 Auctionator 插件（启用后生效）")
+        local found = Auctionator and Auctionator.Database
+        w.auctionator:SetText(found and "已检测到 Auctionator" or "未检测到 Auctionator 插件（启用后生效）")
+        w.auctionator:SetTextColor(found and 0.45 or 0.6, found and 0.85 or 0.6, found and 0.55 or 0.6)
     end
     local ok, status = A.DataStatus()
     w.data:SetText(status)

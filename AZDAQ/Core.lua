@@ -16,7 +16,7 @@ local A = {}
 ns.AZDAQ = A
 _G.AZDAQ = A -- handy for /dump AZDAQ.state
 
-A.VERSION = "0.5.0"
+A.VERSION = "0.5.1"
 A.FORMAT = 1 -- layout of AZDAQ_DB; azdaq-import checks it
 
 A.DEFAULTS = {
@@ -32,8 +32,6 @@ A.DEFAULTS = {
     tipChange = true,
     tipQty = true,
     tipTrend = true,
-    vendorHint = true,       -- at a merchant: point out bag items that sell better to the merchant
-    vendorPct = 95,          -- ...when merchant price >= auction price * vendorPct%
 }
 A.SPEEDS = { 1, 3, 8 }  -- SLICE_ROWS multiplier per speed setting
 A.QUIET_SEC = 1.5    -- wait this long after the last buffer update before reading

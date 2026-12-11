@@ -16,7 +16,7 @@ local A = {}
 ns.AZDAQ = A
 _G.AZDAQ = A -- handy for /dump AZDAQ.state
 
-A.VERSION = "0.5.1"
+A.VERSION = "0.5.2"
 A.FORMAT = 1 -- layout of AZDAQ_DB; azdaq-import checks it
 
 A.DEFAULTS = {

@@ -470,7 +470,7 @@ do
     check(upgraded("0.4.1", 48) == 48, "a larger chosen number is kept on update")
     check(upgraded("0.4.2", 12) == 12, "12 chosen after the update is kept")
     check(upgraded(nil, 12) == 24, "old default raised in data from before versions were saved")
-    check(AZDAQ_DB.addonVersion == "0.5.1", "version recorded")
+    check(AZDAQ_DB.addonVersion == "0.5.2", "version recorded")
 end
 
 -- No game rules API: falls back to a per-realm market.
@@ -780,9 +780,13 @@ do
     check(w.speeds[1].text == "[当前] 标准扫描（默认）" and w.speeds[3].text == "极速扫描", "current speed marked")
     w.speeds[3].scripts.OnClick(w.speeds[3])
     check(AZDAQ_DB.settings.speed == 3 and w.speeds[3].text == "[当前] 极速扫描" and w.speeds[1].text == "标准扫描（默认）", "speed button switches")
-    check(#w.boxes == 3 and w.boxes[1].azTop == -62 and w.boxes[2].azTop == -62 - 178 - 14
+    check(#w.boxes == 3 and w.boxes[1].azTop == -118 and w.boxes[2].azTop == -118 - 178 - 14
         and w.boxes[3].azTop == w.boxes[2].azTop - 104 - 14, "three boxed sections, one below the other with a gap")
     check(w.checks.vendorHint == nil and w.pct == nil, "the merchant hint is gone")
+    check(#w.links == 2 and w.links[1].text == "https://github.com/azdaq" and w.links[2].text == "https://www.azdaq.cn", "source and site addresses shown")
+    w.links[1].text = "typed over"
+    w.links[1].scripts.OnTextChanged(w.links[1], true)
+    check(w.links[1].text == "https://github.com/azdaq", "typing in an address box puts the address back")
     check(w.data.text:find("已加载历史数据", 1, true) and w.auctionator.text:find("未检测到", 1, true), "data and Auctionator status shown")
     A.Command("config")
     check(_G.openedCategory == 42, "/azdaq config opens the page")

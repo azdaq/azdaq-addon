@@ -4,7 +4,7 @@
 ## Notes: Records auction house full scans (prices only) for the AZDAQ price chart website. Type /azdaq for help.
 ## Notes-zhCN: 记录拍卖行全量扫描的物价（只记价格，不记卖家），供 AZDAQ 物价 K 线网站使用。输入 /azdaq 查看帮助。
 ## Author: AZDAQ
-## Version: 0.5.1
+## Version: 0.5.2
 ## SavedVariables: AZDAQ_DB
 ## OptionalDeps: Auctionator, DungeonsForever, DungeonsForeverProf
 

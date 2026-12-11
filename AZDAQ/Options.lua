@@ -10,6 +10,8 @@ local _, ns = ...
 local A = ns.AZDAQ
 
 A.OPTIONS_TITLE = "艾斯达克 AZDAQ"
+A.SOURCE_URL = "https://github.com/azdaq"
+A.SITE_URL = "https://www.azdaq.cn"
 
 local SPEED_NAMES = { "标准扫描（默认）", "高速扫描", "极速扫描" }
 
@@ -84,7 +86,38 @@ function A.BuildOptions(panel)
     hint:SetPoint("TOPRIGHT", -16, -18)
     local sub = text(panel, "GameFontHighlightSmall", "拍卖行扫描与鼠标提示。只记录价格，不记录卖家；不会自动买卖。", 0.75, 0.75, 0.75)
     sub:SetPoint("TOPLEFT", 16, -38)
-    local y = -62
+
+    -- The game cannot open a web page, so the addresses sit in boxes to copy from
+    -- (click, Ctrl+C). Typing in a box changes nothing: the address is put back.
+    local open = text(panel, "GameFontHighlight", "插件和同步程序的代码全部开源，欢迎查看：", 0.89, 0.71, 0.35)
+    open:SetPoint("TOPLEFT", 16, -62)
+    local tip = text(panel, "GameFontDisableSmall", "点一下输入框，按 Ctrl+C 复制")
+    tip:SetPoint("TOPRIGHT", -16, -64)
+    w.links = {}
+    local function link(x, label, url, width)
+        local l = text(panel, "GameFontHighlightSmall", label, 0.75, 0.75, 0.75)
+        l:SetPoint("TOPLEFT", x, -90)
+        local e = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+        e:SetSize(width, 20)
+        e:SetPoint("TOPLEFT", x + 44, -84)
+        e:SetAutoFocus(false)
+        e:SetText(url)
+        e:SetCursorPosition(0)
+        e:SetScript("OnTextChanged", function(self, byUser)
+            if byUser then
+                self:SetText(url)
+                self:HighlightText()
+            end
+        end)
+        e:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        e:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+        w.links[#w.links + 1] = e
+        return e
+    end
+    link(18, "源码", A.SOURCE_URL, 220)
+    link(310, "网站", A.SITE_URL, 190)
+    local y = -118
 
     -- check adds a check button for settings[key] inside box, at column col (0, 1 or 2).
     local function check(box, by, key, label, col)

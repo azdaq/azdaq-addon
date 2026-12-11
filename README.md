@@ -1,4 +1,4 @@
-# AZDAQ 插件（v0.5.1）
+# AZDAQ 插件（v0.5.2）
 
 记录拍卖行全量扫描的物价，供 AZDAQ 网站使用。**只记价格和数量，不记卖家名。**
 
@@ -30,9 +30,11 @@
 
 0.5.1：设置界面改成带边框的分区；去掉了 0.5.0 的“卖店推荐”（鼠标提示里的卖店单价保留）。
 
+0.5.2：设置界面顶部加了一行“代码全部开源”，带两个可复制的地址框（GitHub 和网站）。
+
 ## 安装
 
-1. 解压 `dist/AZDAQ-0.5.1.zip`（或直接复制 `AZDAQ` 文件夹）
+1. 解压 `dist/AZDAQ-0.5.2.zip`（或直接复制 `AZDAQ` 文件夹）
 2. 放到 `World of Warcraft/_forever_/Interface/AddOns/AZDAQ/`
    （最终要有 `.../AddOns/AZDAQ/AZDAQ.toc`、`Core.lua`、`Data.lua`、`Market.lua`、`Options.lua`）
 3. 进游戏前在角色选择界面点“插件”，确认 **AZDAQ** 已勾选

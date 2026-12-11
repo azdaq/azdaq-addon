@@ -1,6 +1,7 @@
 -- AZDAQ: records auction house full scans for the AZDAQ price chart website.
 --
--- It does not start scans on its own. Whenever any full scan finishes (Auctionator,
+-- It does not start scans on its own unless the player turns on "打开拍卖行时自动扫描"
+-- (off by default, see Market.lua). Whenever any full scan finishes (Auctionator,
 -- DungeonsForever, or "/azdaq scan"), the game fires REPLICATE_ITEM_LIST_UPDATE; AZDAQ
 -- reads that shared buffer, aggregates prices per item, and keeps the last N scans in
 -- AZDAQ_DB. Seller names are never stored. Data reaches disk on /reload or logout, where
@@ -15,13 +16,26 @@ local A = {}
 ns.AZDAQ = A
 _G.AZDAQ = A -- handy for /dump AZDAQ.state
 
-A.VERSION = "0.4.2"
+A.VERSION = "0.5.0"
 A.FORMAT = 1 -- layout of AZDAQ_DB; azdaq-import checks it
 
 A.DEFAULTS = {
     keep = 24,    -- scans kept per account (oldest dropped first)
     maxDepth = 8, -- price levels kept per item (cheapest first)
+    -- 0.5.0: everything below is edited in 设置选项 → 插件 → 艾斯达克 (Options.lua)
+    autoScan = false,        -- start a full scan when the auction house opens
+    speed = 1,               -- how fast a finished scan is read: 1 标准, 2 高速, 3 极速
+    fillAuctionator = false, -- after our own scan, write the prices into Auctionator's price list
+    tipMin = true,           -- mouse-over lines
+    tipLowAvg = false,
+    tipVendor = true,
+    tipChange = true,
+    tipQty = true,
+    tipTrend = true,
+    vendorHint = true,       -- at a merchant: point out bag items that sell better to the merchant
+    vendorPct = 95,          -- ...when merchant price >= auction price * vendorPct%
 }
+A.SPEEDS = { 1, 3, 8 }  -- SLICE_ROWS multiplier per speed setting
 A.QUIET_SEC = 1.5    -- wait this long after the last buffer update before reading
 A.SLICE_ROWS = 1500  -- rows read per frame, so a 50,000-row scan does not freeze the game
 A.REPEAT_GUARD = 600 -- the same buffer seen again within 10 minutes is not a new scan
@@ -110,6 +124,7 @@ end
 local function settings()
     return (A.db or A.InitDB()).settings
 end
+A.Settings = settings
 
 -- Store appends a snapshot and drops the oldest beyond the "keep" setting.
 function A.Store(snap)
@@ -164,6 +179,7 @@ function A.DetectAuctionHouse()
     end
     return playerFaction(), "no auctioneer target; using your faction"
 end
+A.PlayerFaction = playerFaction
 
 ------------------------------------------------------------------------
 -- reading the replicate buffer
@@ -293,6 +309,7 @@ local function finish(scan)
         items = items,
     }
     A.Store(snap)
+    if A.AfterScan then pcall(A.AfterScan, snap) end -- Market.lua: fresh prices for tooltips
     A.state.unsaved = (A.state.unsaved or 0) + 1 -- reaches disk on /reload or logout
     A.state.lastRows, A.state.lastAt = scan.rows, scan.t
     say(("已记录%s拍卖行 %s 种物品（%s 条挂单），已保存 %d 份扫描。/reload 后即可导入。"):format(
@@ -520,7 +537,7 @@ end
 
 local function readSlice(scan)
     local ah = C_AuctionHouse
-    local stop = scan.next + A.SLICE_ROWS - 1
+    local stop = scan.next + A.SLICE_ROWS * (A.SPEEDS[settings().speed] or 1) - 1
     if stop > scan.rows - 1 then stop = scan.rows - 1 end
     for i = scan.next, stop do
         local itemID, qty, unit, name, quality = A.ReadRow(i, scan.own)
@@ -591,6 +608,15 @@ end
 ------------------------------------------------------------------------
 
 local handlers = {}
+local frame = CreateFrame("Frame")
+
+-- On adds a handler for a game event; the other files of the addon use it. Handlers for
+-- the same event run in the order they were added.
+function A.On(event, fn)
+    local prev = handlers[event]
+    handlers[event] = prev and function(...) prev(...); fn(...) end or fn
+    frame:RegisterEvent(event)
+end
 
 function handlers.ADDON_LOADED(name)
     if name ~= ADDON_NAME then return end
@@ -632,7 +658,6 @@ end
 
 A.handlers = handlers
 
-local frame = CreateFrame("Frame")
 for event in pairs(handlers) do
     frame:RegisterEvent(event)
 end
@@ -648,6 +673,7 @@ A.frame = frame
 
 local HELP = {
     "/azdaq — 查看状态",
+    "/azdaq config — 打开设置（也在 设置选项 → 插件 → 艾斯达克）",
     "/azdaq scan — 发起一次全量扫描（也可以点拍卖行窗口下方的“艾斯达克同步”按钮）",
     "/azdaq keep <数量> — 最多保存几份扫描（5–48，默认 24）",
     "/azdaq clear — 删除已保存的扫描",
@@ -675,6 +701,8 @@ function A.Command(msg)
         A.Status()
     elseif cmd == "scan" then
         A.RequestScan()
+    elseif cmd == "config" or cmd == "options" or cmd == "设置" then
+        if not (A.OpenOptions and A.OpenOptions()) then say("打不开设置界面，请从 设置选项 → 插件 里找“艾斯达克”。") end
     elseif cmd == "keep" then
         local n = tonumber(arg)
         if not n or n < 5 or n > 48 then
@@ -733,6 +761,7 @@ function A.RequestScan()
         A.state.selfScan = true
         A.state.requestedAt = time()
         local ok = pcall(ah.ReplicateItems)
+        if ok then (A.db or A.InitDB()).lastRequest = time() end -- survives /reload, for auto scan
         A.state.waiting = ok
         say(ok and "已发起全量扫描，游戏正在传送数据。等按钮变成“重载以上传”再 reload。" or "发起扫描失败。")
         A.UpdateButton()

@@ -98,9 +98,22 @@ local function resetEnv(opts)
                 end
             end
         end
+        -- Widget methods the tests do not look at (SetJustifyH, SetTextColor, ...) do nothing.
+        -- Only names starting with a capital: plain fields such as f.left stay nil.
+        setmetatable(f, { __index = function(_, k)
+            if type(k) == "string" and k:match("^%u") then return function() end end
+        end })
+        function f:SetChecked(v) self.checked = v and true or false end
+        function f:GetChecked() return self.checked end
+        function f:Show() self.shown = true end
+        function f:Hide() self.shown = false end
+        function f:SetAlpha(a) self.alpha = a end
+        function f:CreateFontString() return _G.CreateFrame("FontString", nil, self) end
         frames[#frames + 1] = f
         return f
     end
+    _G.AZDAQ_DATA, _G.Auctionator, _G.MerchantFrame, _G.Settings = opts.data, nil, nil, nil
+    _G.TooltipDataProcessor, _G.C_Container, _G.GetItemInfo, _G.UIParent = nil, nil, nil, {}
     _G.AuctionHouseFrame = nil
     if not opts.noAHFrame then
         _G.AuctionHouseFrame = { name = "AuctionHouseFrame", GetFrameLevel = function() return 5 end,
@@ -117,6 +130,7 @@ local function resetEnv(opts)
         SetOwner = function() end, Hide = function() end, Show = function() end,
         SetText = function(_, t) _G.tooltipLines = { t } end,
         AddLine = function(_, t) _G.tooltipLines[#_G.tooltipLines + 1] = t end,
+        AddDoubleLine = function(_, l, r) _G.tooltipLines[#_G.tooltipLines + 1] = l .. " " .. r end,
     }
     _G.SlashCmdList = {}
     _G.tips = opts.tips or {}
@@ -162,9 +176,10 @@ local function resetEnv(opts)
 end
 
 local function load()
-    local chunk = assert(loadfile(addonFile))
     local ns = {}
-    chunk("AZDAQ", ns)
+    for _, file in ipairs({ "Core.lua", "Data.lua", "Market.lua", "Options.lua" }) do -- the .toc order
+        assert(loadfile(here .. "/../AZDAQ/" .. file))("AZDAQ", ns)
+    end
     return ns.AZDAQ, frames[1]
 end
 
@@ -454,7 +469,7 @@ do
     check(upgraded("0.4.1", 48) == 48, "a larger chosen number is kept on update")
     check(upgraded("0.4.2", 12) == 12, "12 chosen after the update is kept")
     check(upgraded(nil, 12) == 24, "old default raised in data from before versions were saved")
-    check(AZDAQ_DB.addonVersion == "0.4.2", "version recorded")
+    check(AZDAQ_DB.addonVersion == "0.5.0", "version recorded")
 end
 
 -- No game rules API: falls back to a per-realm market.
@@ -546,6 +561,303 @@ do
     _G.serverTips = nil
 end
 
+------------------------------------------------------------------------
+-- 0.5.0: prices on mouse-over, merchant hint, Auctionator fill, auto scan, settings page
+------------------------------------------------------------------------
+
+local function siteData(t)
+    return { v = 1, markets = { ["forever:5:100"] = { H = { t = t, n = 3, items = {
+        [14047] = "2500,2600,400,2000|1800,,2000,2100,2200,2400,2600", -- runecloth: +30% in 24h
+        [13468] = ",,,|900000,,,,,,",                                   -- lotus: not seen for 2 days
+        [7078] = "100,100,5,100|100,100,100,100,100,100,100",
+    } } } } }
+end
+
+-- the website's data alone
+do
+    resetEnv({ data = siteData(clock - 1800) })
+    local A, f = load()
+    fire(f, "ADDON_LOADED", "AZDAQ")
+    local e = A.ParseEntry("2500,2600,400,2000|1800,,2000,2100,2200,2400,2600")
+    check(e and e.min == 2500 and e.ref == 2600 and e.qty == 400 and e.prev == 2000, "entry head parsed")
+    check(e and e.days[1] == 1800 and e.days[2] == nil and e.days[7] == 2600, "entry days parsed, gap kept")
+    check(A.ParseEntry("1,2,3|1,2") == nil and A.ParseEntry("x") == nil and A.ParseEntry(nil) == nil
+        and A.ParseEntry("1,2,3,4|1,2,3,4,5,6,7,8") == nil, "malformed entries rejected")
+    local q = A.Quote(14047)
+    check(q and q.min == 2500 and q.low == 2600 and q.qty == 400 and not q.own, "quote from the website's data")
+    check(math.abs(A.Change(q) - 30) < 0.001, "24h change, got " .. tostring(A.Change(q)))
+    local old = A.Quote(13468)
+    check(old and old.min == nil and old.days[1] == 900000 and A.Change(old) == nil, "stale item: history only")
+    check(A.Quote(99999) == nil, "unknown item: nothing")
+    check(A.Quote(14047, "forever:5:100", "A") == nil, "other faction: nothing")
+
+    _G.GetItemInfo = function(id) if id == 14047 then return "符文布", nil, 1, 1, 1, "", "", 20, "", 1, 400 end end
+    local lines = A.PriceLines(14047)
+    local flat = {}
+    for _, ln in ipairs(lines) do flat[#flat + 1] = ln[1] .. "=" .. ln[2] end
+    flat = table.concat(flat, "\n")
+    check(lines[1][1]:find("艾斯达克", 1, true) and lines[1][2]:find("30 分钟前", 1, true), "header with age: " .. flat)
+    check(flat:find("拍卖最低价=", 1, true) and flat:find("在售量=400", 1, true) and flat:find("卖店单价=", 1, true), "price lines: " .. flat)
+    check(flat:find("+30.0%", 1, true) and flat:find("7 天走势=|T", 1, true), "change and trend: " .. flat)
+    check(not flat:find("低价区均价", 1, true), "low average is off by default")
+    A.Settings().tipLowAvg, A.Settings().tipTrend, A.Settings().tipChange = true, false, false
+    flat = ""
+    for _, ln in ipairs(A.PriceLines(14047)) do flat = flat .. ln[1] .. "\n" end
+    check(flat:find("低价区均价", 1, true) and not flat:find("走势", 1, true) and not flat:find("涨幅", 1, true), "settings switch lines")
+    for _, k in ipairs({ "tipMin", "tipLowAvg", "tipVendor", "tipChange", "tipQty", "tipTrend" }) do A.Settings()[k] = false end
+    check(#A.PriceLines(14047) == 0, "everything off: no lines, no header")
+
+    -- the sparkline: 7 bars, the gap is 1 pixel high, the highest price the tallest
+    local spark = A.Spark({ 1800, nil, 2000, 2100, 2200, 2400, 2600 })
+    local heights = {}
+    for h in spark:gmatch("WHITE8X8:(%d+):") do heights[#heights + 1] = tonumber(h) end
+    check(#heights == 7 and heights[1] == 3 and heights[2] == 1 and heights[7] == 12, "spark heights: " .. table.concat(heights, ","))
+    check(A.Spark({}) == nil, "no data: no sparkline")
+    check(A.Spark({ 5, 5, 5, 5, 5, 5, 5 }):find("WHITE8X8:6:", 1, true), "flat prices: bars of medium height")
+
+    -- tooltips: lines are added once per item, again after the tooltip was cleared
+    for _, k in ipairs({ "tipMin", "tipQty" }) do A.Settings()[k] = true end
+    local tip = { n = 0, scripts = {} }
+    function tip:AddDoubleLine() self.n = self.n + 1 end
+    function tip:HookScript(what, fn) self.scripts[what] = fn end
+    function tip:GetItem() return "符文布", "|cffffffff|Hitem:14047::::::::60:::::|h[符文布]|h|r" end
+    _G.GameTooltip = tip
+    fire(f, "PLAYER_ENTERING_WORLD")
+    check(tip.scripts.OnTooltipSetItem and tip.scripts.OnTooltipCleared, "tooltip hooked")
+    tip.scripts.OnTooltipSetItem(tip)
+    tip.scripts.OnTooltipSetItem(tip)
+    check(tip.n == 3, "lines added once, got " .. tip.n)
+    tip.scripts.OnTooltipCleared(tip)
+    tip.scripts.OnTooltipSetItem(tip)
+    check(tip.n == 6, "added again after clear, got " .. tip.n)
+    check(AZDAQ_DB.me and AZDAQ_DB.me.mk == "forever:5:100" and AZDAQ_DB.me.fx == "H", "market and faction saved for the sync program")
+    local ok, status = A.DataStatus()
+    check(ok and status:find("部落", 1, true) and status:find("3 件物品", 1, true), "data status: " .. status)
+end
+
+-- your own newer scan wins for the current price; the history stays the website's
+do
+    resetEnv({ data = siteData(clock - 7200), npcFaction = "Horde", npcGUID = "Creature-0-1",
+        rows = { { 14047, 10, 30000 }, { 14047, 90, 360000 }, { 4338, 1, 900 } } })
+    local A, f = load()
+    fire(f, "ADDON_LOADED", "AZDAQ")
+    fire(f, "AUCTION_HOUSE_SHOW")
+    fire(f, "REPLICATE_ITEM_LIST_UPDATE"); runTimers()
+    local q = A.Quote(14047)
+    check(q and q.own and q.min == 3000 and q.qty == 100 and q.t == clock, "own scan is newer: its price is used")
+    check(q and q.low == 3333, "low average = cheapest 15 units (10@3000 + 5@4000), got " .. tostring(q and q.low))
+    check(q and q.ref == 2600 and q.prev == 2000 and q.days[7] == 2600, "change and trend still from the website")
+    local only = A.Quote(4338)
+    check(only and only.own and only.min == 900 and only.days == nil, "item the website does not have: own scan only")
+    check(A.Quote(7078).own == nil and A.Quote(7078).min == 100, "item missing from the own scan: website price")
+    check(A.LowAvg({}, 0) == nil and A.LowAvg({ { 50, 1 } }, 1) == 50, "low average edge cases")
+    AZDAQ_DATA.markets["forever:5:100"].H.t = clock + 60
+    check(A.Quote(14047).own == nil and A.Quote(14047).min == 2500, "website data newer than the scan: it wins")
+    local ok = A.DataStatus()
+    AZDAQ_DATA = nil
+    check(ok and not A.DataStatus() and A.Quote(14047).min == 3000, "no Data.lua: own scans still work")
+    AZDAQ_DATA = { v = 2, markets = {} }
+    check(A.Quote(7078) == nil, "unknown data version ignored")
+end
+
+-- merchant: bag items that sell better to the merchant
+do
+    resetEnv({ data = siteData(clock - 600) })
+    local A, f = load()
+    fire(f, "ADDON_LOADED", "AZDAQ")
+    local bags = { [0] = {
+        { itemID = 14047, stackCount = 20 },                 -- merchant 400 vs auction 2500: keep
+        { itemID = 7078, stackCount = 2 },                   -- merchant 96 vs auction 100: sell (96%)
+        { itemID = 7078, stackCount = 3 },
+        { itemID = 13468, stackCount = 1 },                  -- no current auction price
+        { itemID = 555, stackCount = 1, isBound = true },    -- soulbound
+        { itemID = 556, stackCount = 1, hasNoValue = true }, -- cannot be sold
+    } }
+    _G.C_Container = {
+        GetContainerNumSlots = function(bag) return bags[bag] and #bags[bag] or 0 end,
+        GetContainerItemInfo = function(bag, slot) return bags[bag] and bags[bag][slot] end,
+    }
+    local sell = { [14047] = 400, [7078] = 96, [13468] = 5000, [555] = 10, [556] = 0 }
+    _G.GetItemInfo = function(id) return "物品" .. id, nil, 1, 1, 1, "", "", 20, "", 1, sell[id] end
+    local picks = A.VendorPicks()
+    check(#picks == 1 and picks[1].id == 7078 and picks[1].count == 5 and picks[1].vendor == 96 and picks[1].ah == 100,
+        "one pick: essence, stacks added up")
+    A.SetVendorPct(97)
+    check(#A.VendorPicks() == 0, "97%: 96 is not enough")
+    check(A.SetVendorPct(10) == 50 and A.SetVendorPct(999) == 150 and A.SetVendorPct("x") == 95, "percentage clamped to 50–150")
+    A.SetVendorPct(16)
+    A.Settings().vendorPct = 16 -- below the range only by hand; 400 >= 2500 * 16%
+    check(#A.VendorPicks() == 2 and A.VendorPicks()[1].id == 14047, "sorted by total gold")
+    A.SetVendorPct(95)
+
+    _G.MerchantFrame = { name = "MerchantFrame" }
+    fire(f, "MERCHANT_SHOW")
+    local b = A.vendorButton
+    check(b and b.text == "推荐卖店 (1)" and b.shown and _G.lastTicker and not _G.lastTicker.cancelled, "merchant button counts and blinks")
+    _G.lastTicker.fn()
+    check(b.alpha == 0.45, "blink dims the button")
+    b.scripts.OnEnter(b)
+    check(table.concat(_G.tooltipLines, "\n"):find("不会自动出售", 1, true), "tooltip says nothing is sold automatically")
+    bags[0] = { { itemID = 14047, stackCount = 20 } }
+    local blink = _G.lastTicker
+    fire(f, "BAG_UPDATE_DELAYED")
+    check(b.text == "推荐卖店" and blink.cancelled and b.alpha == 1, "sold: button stops blinking")
+    A.Settings().vendorHint = false
+    fire(f, "BAG_UPDATE_DELAYED")
+    check(b.shown == false, "hint switched off: button hidden")
+    fire(f, "MERCHANT_CLOSED")
+    b.shown = nil
+    fire(f, "BAG_UPDATE_DELAYED")
+    check(b.shown == nil, "merchant closed: bag changes are ignored")
+end
+
+-- Auctionator fill: only when switched on, only our own scan of the player's faction
+do
+    local rows = { { 14047, 10, 30000 }, { 13468, 1, 950000 } }
+    resetEnv({ rows = rows, npcFaction = "Horde", npcGUID = "Creature-0-1" })
+    local A, f = load()
+    fire(f, "ADDON_LOADED", "AZDAQ")
+    local set = {}
+    _G.Auctionator = { Database = { SetPrice = function(self, key, price, qty) set[key] = { price, qty, self } end } }
+    fire(f, "AUCTION_HOUSE_SHOW")
+    A.RequestScan()
+    fire(f, "REPLICATE_ITEM_LIST_UPDATE"); runTimers()
+    check(next(set) == nil, "off by default: Auctionator untouched")
+
+    A.Settings().fillAuctionator = true
+    clock = clock + 1000
+    _G.rows = { { 14047, 10, 31000 }, { 13468, 1, 950000 }, { 7078, 2, 400 } }
+    A.FILL_BATCH = 2 -- several frames
+    A.RequestScan()
+    fire(f, "REPLICATE_ITEM_LIST_UPDATE"); runTimers()
+    check(set["14047"] and set["14047"][1] == 3100 and set["14047"][2] == 10 and set["14047"][3] == Auctionator.Database
+        and set["7078"] and set["7078"][1] == 200, "prices written with string keys, as a method call")
+    check(table.concat(chat, "\n"):find("已把 3 个价格写入 Auctionator", 1, true), "fill reported")
+
+    set = {}
+    clock = clock + 1000
+    _G.rows = { { 14047, 10, 32000 } }
+    fire(f, "REPLICATE_ITEM_LIST_UPDATE"); runTimers() -- another addon's scan
+    check(next(set) == nil and #AZDAQ_DB.snapshots == 3, "another addon's scan is recorded but not written back")
+
+    clock = clock + 1000
+    _G.npcFaction, _G.npcGUID = nil, "Creature-0-2"
+    fire(f, "AUCTION_HOUSE_CLOSED"); fire(f, "AUCTION_HOUSE_SHOW")
+    _G.rows = { { 14047, 10, 33000 }, { 4338, 1, 5 } }
+    A.RequestScan()
+    fire(f, "REPLICATE_ITEM_LIST_UPDATE"); runTimers()
+    check(next(set) == nil and AZDAQ_DB.snapshots[4].fx == "N", "neutral auction house is not written back")
+    _G.Auctionator = { Database = {} }
+    check(A.FillAuctionator(AZDAQ_DB.snapshots[2]) == 0, "an Auctionator without SetPrice is left alone")
+end
+
+-- auto scan and read speed
+do
+    resetEnv({ rows = { { 14047, 10, 30000 } }, npcFaction = "Horde", npcGUID = "Creature-0-1" })
+    local A, f = load()
+    fire(f, "ADDON_LOADED", "AZDAQ")
+    check(AZDAQ_DB.settings.autoScan == false and AZDAQ_DB.settings.speed == 1, "auto scan off, standard speed by default")
+    fire(f, "AUCTION_HOUSE_SHOW"); runTimers()
+    check(_G.replicateCalls == 0, "off: opening the auction house scans nothing")
+    fire(f, "AUCTION_HOUSE_CLOSED")
+    A.Settings().autoScan = true
+    fire(f, "AUCTION_HOUSE_SHOW"); runTimers()
+    check(_G.replicateCalls == 1 and AZDAQ_DB.lastRequest == clock, "on: one scan requested, time saved")
+    fire(f, "AUCTION_HOUSE_CLOSED"); fire(f, "AUCTION_HOUSE_SHOW"); runTimers()
+    check(_G.replicateCalls == 1, "reopened within the cooldown: no second request")
+    local saved = AZDAQ_DB
+
+    -- after a /reload the in-memory cooldown is gone, the saved time still holds it back
+    resetEnv({ db = saved, rows = {}, npcFaction = "Horde", npcGUID = "Creature-0-1" })
+    A, f = load()
+    fire(f, "ADDON_LOADED", "AZDAQ")
+    clock = clock + 600
+    fire(f, "AUCTION_HOUSE_SHOW"); runTimers()
+    check(_G.replicateCalls == 0, "after reload, inside the cooldown: no request")
+    fire(f, "AUCTION_HOUSE_CLOSED")
+    clock = clock + 400
+    fire(f, "AUCTION_HOUSE_SHOW")
+    fire(f, "AUCTION_HOUSE_CLOSED") -- closed again before the delay ran out
+    runTimers()
+    check(_G.replicateCalls == 0, "closed before the delay: no request")
+    fire(f, "AUCTION_HOUSE_SHOW"); runTimers()
+    check(_G.replicateCalls == 1, "cooldown over: scans again")
+
+    -- read speed: rows per frame
+    local rows = {}
+    for i = 1, 40 do rows[i] = { 1000 + i, 1, 100 } end
+    local function frames(speed)
+        resetEnv({ rows = rows, npcFaction = "Horde", npcGUID = "Creature-0-1" })
+        local B, g = load()
+        fire(g, "ADDON_LOADED", "AZDAQ")
+        B.SLICE_ROWS = 5
+        B.Settings().speed = speed
+        fire(g, "AUCTION_HOUSE_SHOW")
+        B.StartRead()
+        local n = 0
+        while B.state.reading do
+            n = n + 1
+            local t = table.remove(timers, 1)
+            t.fn()
+        end
+        return n
+    end
+    local n1, n2, n3 = frames(1), frames(2), frames(3)
+    check(n1 == 7 and n2 == 2 and n3 == 0, ("frames to read 40 rows: %d / %d / %d"):format(n1, n2, n3))
+end
+
+-- settings page
+do
+    resetEnv({ data = siteData(clock - 600) })
+    local A, f = load()
+    fire(f, "ADDON_LOADED", "AZDAQ")
+    local registered
+    _G.Settings = {
+        RegisterCanvasLayoutCategory = function(panel, name) return { panel = panel, name = name, GetID = function() return 42 end } end,
+        RegisterAddOnCategory = function(cat) registered = cat end,
+        OpenToCategory = function(id) _G.openedCategory = id end,
+    }
+    fire(f, "PLAYER_LOGIN")
+    check(registered and registered.name == "艾斯达克 AZDAQ" and registered.panel == A.optionsPanel, "page registered under 插件")
+    check(A.optionWidgets == nil, "widgets are not built before the page is shown")
+    A.optionsPanel.scripts.OnShow(A.optionsPanel)
+    local w = A.optionWidgets
+    check(w and w.checks.autoScan and w.checks.tipTrend and w.checks.vendorHint and #w.speeds == 3, "widgets built: " .. table.concat(chat, " | "))
+    check(w.checks.autoScan.checked == false and w.checks.tipMin.checked == true and w.checks.tipLowAvg.checked == false, "checks show the settings")
+    w.checks.autoScan.checked = true
+    w.checks.autoScan.scripts.OnClick(w.checks.autoScan)
+    check(AZDAQ_DB.settings.autoScan == true, "clicking a check saves the setting")
+    check(w.speeds[1].text == "[当前] 标准扫描（默认）" and w.speeds[3].text == "极速扫描", "current speed marked")
+    w.speeds[3].scripts.OnClick(w.speeds[3])
+    check(AZDAQ_DB.settings.speed == 3 and w.speeds[3].text == "[当前] 极速扫描" and w.speeds[1].text == "标准扫描（默认）", "speed button switches")
+    w.minus.scripts.OnClick(w.minus)
+    check(AZDAQ_DB.settings.vendorPct == 94 and w.pct.text:find("94%", 1, true), "minus lowers the percentage")
+    _G.shiftDown = true
+    w.plus.scripts.OnClick(w.plus)
+    check(AZDAQ_DB.settings.vendorPct == 104, "shift + plus adds 10")
+    w.reset.scripts.OnClick(w.reset)
+    check(AZDAQ_DB.settings.vendorPct == 95, "reset to 95")
+    check(w.data.text:find("已加载历史数据", 1, true) and w.auctionator.text:find("未检测到", 1, true), "data and Auctionator status shown")
+    A.Command("config")
+    check(_G.openedCategory == 42, "/azdaq config opens the page")
+
+    -- an old client without the Settings API
+    resetEnv({})
+    A, f = load()
+    fire(f, "ADDON_LOADED", "AZDAQ")
+    local added
+    _G.InterfaceOptions_AddCategory = function(panel) added = panel end
+    fire(f, "PLAYER_LOGIN")
+    check(added and added.name == "艾斯达克 AZDAQ", "old client: InterfaceOptions_AddCategory used")
+    _G.InterfaceOptions_AddCategory = nil
+    -- settings from 0.4.2 gain the new defaults and keep the old values
+    resetEnv({ db = { format = 1, snapshots = {}, settings = { keep = 30, maxDepth = 8 }, addonVersion = "0.4.2" } })
+    A, f = load()
+    fire(f, "ADDON_LOADED", "AZDAQ")
+    check(AZDAQ_DB.settings.keep == 30 and AZDAQ_DB.settings.vendorPct == 95 and AZDAQ_DB.settings.tipMin == true
+        and AZDAQ_DB.settings.autoScan == false, "upgrade from 0.4.2 keeps settings and adds defaults")
+end
+
 if arg[1] then
     clock = 1796112000
     resetEnv({ rows = {
@@ -554,6 +866,7 @@ if arg[1] then
     }, npcFaction = "Horde", npcGUID = "Creature-0-1" })
     local _, f = load()
     fire(f, "ADDON_LOADED", "AZDAQ")
+    fire(f, "PLAYER_ENTERING_WORLD") -- saves AZDAQ_DB.me, which azdaq-sync reads
     fire(f, "AUCTION_HOUSE_SHOW")
     fire(f, "REPLICATE_ITEM_LIST_UPDATE"); runTimers()
     clock = clock + 3600

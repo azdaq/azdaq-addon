@@ -1,0 +1,8 @@
+-- Price history from the AZDAQ website, for mouse-over prices and the 7-day trend.
+-- The game cannot go online, so the 艾斯达克同步 program (azdaq-sync) downloads the last
+-- 7 days of prices and replaces this file; the game reads it at login and on /reload.
+-- Without that program this file stays empty and tooltips use your own scans only.
+--
+-- AZDAQ_DATA = { v = 1, markets = { [market] = { [faction] = { t = unix time, n = items,
+--     items = { [itemID] = "min,ref,qty,prev24h|d1,d2,d3,d4,d5,d6,d7" } } } } }
+-- Prices are copper per unit; an empty field means "no data"; d7 is today.
